@@ -1,0 +1,988 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Live Topography HUD (Sampled Elevations) — Report Logger</title>
+  <style>
+    :root{
+      --bg0:#05070c;
+      --bg1:#07111b;
+      --grid: rgba(60, 255, 180, .10);
+
+      --border: rgba(60,255,180,.22);
+      --text: rgba(210,255,235,.92);
+      --muted: rgba(210,255,235,.68);
+      --bad: rgba(255, 120, 120, .92);
+
+      --green: #3fffb4;
+      --cyan: #68d6ff;
+
+      --shadow: 0 18px 55px rgba(0,0,0,.55);
+      --radius: 16px;
+
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+      --sans: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial;
+    }
+
+    *{ box-sizing:border-box; }
+    body{
+      margin:0;
+      font-family: var(--sans);
+      color: var(--text);
+      min-height: 100vh;
+      background:
+        radial-gradient(1100px 680px at 20% -10%, rgba(104,214,255,.16), transparent 55%),
+        radial-gradient(900px 520px at 90% 0%, rgba(63,255,180,.14), transparent 60%),
+        radial-gradient(900px 700px at 50% 110%, rgba(255,255,255,.05), transparent 55%),
+        linear-gradient(180deg, var(--bg1), var(--bg0));
+      overflow-x: hidden;
+    }
+
+    .wrap{ max-width: 1160px; margin: 22px auto; padding: 0 16px 48px; }
+
+    header{
+      display:flex; align-items:flex-start; justify-content:space-between; gap:16px;
+      margin-bottom: 14px;
+    }
+    h1{
+      margin:0;
+      font-size: 18px;
+      font-family: var(--mono);
+      letter-spacing: .8px;
+      font-weight: 800;
+      text-transform: uppercase;
+    }
+    .sub{
+      margin:8px 0 0;
+      color: var(--muted);
+      font-family: var(--mono);
+      line-height:1.45;
+      font-size: 12.5px;
+      max-width: 900px;
+    }
+
+    .badge{
+      display:inline-flex; align-items:center; gap:8px;
+      padding: 10px 12px;
+      border:1px solid var(--border);
+      background: rgba(0,0,0,.22);
+      border-radius: 999px;
+      color: var(--muted);
+      font-size: 12px;
+      white-space: nowrap;
+      font-family: var(--mono);
+      box-shadow: var(--shadow);
+    }
+    .dot{
+      width:9px; height:9px; border-radius:50%;
+      background: var(--green);
+      box-shadow: 0 0 0 5px rgba(63,255,180,.12);
+    }
+
+    .grid{
+      display:grid;
+      grid-template-columns: 420px 1fr;
+      gap: 14px;
+      align-items: start;
+    }
+    @media (max-width: 1100px){
+      .grid{ grid-template-columns: 1fr; }
+    }
+
+    .card{
+      position: relative;
+      background: linear-gradient(180deg, rgba(0,0,0,.38), rgba(0,0,0,.22));
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      overflow:hidden;
+    }
+    .card::before{
+      content:"";
+      position:absolute; inset:0;
+      background:
+        linear-gradient(transparent 0, rgba(63,255,180,.04) 30%, transparent 70%),
+        radial-gradient(800px 300px at 50% 0%, rgba(104,214,255,.08), transparent 60%);
+      pointer-events:none;
+      mix-blend-mode: screen;
+      opacity: .9;
+    }
+
+    .head{
+      position:relative;
+      padding: 12px 14px 10px;
+      border-bottom: 1px solid rgba(63,255,180,.18);
+      background:
+        linear-gradient(180deg, rgba(0,0,0,.45), rgba(0,0,0,.12));
+    }
+    .head h2{
+      margin:0;
+      font-size: 12px;
+      font-family: var(--mono);
+      letter-spacing: .9px;
+      color: rgba(210,255,235,.88);
+      text-transform: uppercase;
+      display:flex; align-items:center; justify-content:space-between;
+      gap:10px;
+    }
+    .tag{
+      font-size: 11px;
+      color: rgba(104,214,255,.9);
+      border: 1px solid rgba(104,214,255,.22);
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(104,214,255,.08);
+      white-space:nowrap;
+    }
+    .body{ position:relative; padding: 14px; }
+
+    .row{ display:flex; gap:10px; align-items:center; flex-wrap: wrap; }
+    .btn{
+      border: 1px solid rgba(63,255,180,.22);
+      background: rgba(0,0,0,.25);
+      color: rgba(210,255,235,.92);
+      padding: 10px 12px;
+      border-radius: 12px;
+      font-family: var(--mono);
+      font-weight: 800;
+      letter-spacing: .5px;
+      cursor: pointer;
+      user-select:none;
+      transition: transform .06s ease, background .12s ease, border-color .12s ease;
+    }
+    .btn:hover{ background: rgba(63,255,180,.08); border-color: rgba(63,255,180,.35); }
+    .btn:active{ transform: translateY(1px); }
+    .btn.primary{
+      background: linear-gradient(180deg, rgba(63,255,180,.20), rgba(0,0,0,.18));
+      border-color: rgba(63,255,180,.40);
+      box-shadow: 0 0 0 4px rgba(63,255,180,.08) inset;
+    }
+    .btn.warn{
+      border-color: rgba(104,214,255,.26);
+      background: rgba(104,214,255,.08);
+    }
+    .btn:disabled{ opacity:.5; cursor:not-allowed; }
+
+    .statusline, .error{
+      margin-top: 12px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.35;
+      display:none;
+    }
+    .statusline{
+      border:1px solid rgba(104,214,255,.20);
+      background: rgba(104,214,255,.08);
+      color: rgba(210,255,235,.84);
+    }
+    .error{
+      border:1px solid rgba(255,120,120,.28);
+      background: rgba(255,120,120,.10);
+      color: rgba(255,210,210,.95);
+      font-weight: 900;
+    }
+
+    .hint{
+      margin-top: 10px;
+      color: rgba(210,255,235,.62);
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.45;
+    }
+
+    .kv{
+      display:grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-top: 12px;
+    }
+    .kv .box{
+      border:1px solid rgba(63,255,180,.18);
+      background: rgba(0,0,0,.25);
+      border-radius: 14px;
+      padding: 10px 10px;
+    }
+    .kv .k{
+      font-family: var(--mono);
+      font-size: 11px;
+      color: rgba(210,255,235,.62);
+      letter-spacing:.7px;
+      text-transform: uppercase;
+      margin-bottom: 4px;
+    }
+    .kv .v{
+      font-family: var(--mono);
+      font-size: 16px;
+      font-weight: 900;
+      letter-spacing:.3px;
+      color: rgba(210,255,235,.95);
+    }
+    .kv .v small{
+      font-size: 11px; font-weight: 800; color: rgba(210,255,235,.70);
+    }
+
+    .canvasPanel{
+      border:1px solid rgba(63,255,180,.18);
+      border-radius: 16px;
+      overflow:hidden;
+      background: rgba(0,0,0,.30);
+    }
+    .canvasHead{
+      display:flex;
+      align-items:center;
+      justify-content:space-between;
+      gap:10px;
+      padding: 10px 12px;
+      border-bottom: 1px solid rgba(63,255,180,.16);
+      background: rgba(0,0,0,.25);
+      font-family: var(--mono);
+      letter-spacing:.7px;
+      text-transform: uppercase;
+      font-size: 12px;
+      color: rgba(210,255,235,.84);
+    }
+    .canvasHead .meta{
+      color: rgba(104,214,255,.9);
+      font-size: 11px;
+      text-transform:none;
+      letter-spacing: .2px;
+      white-space: nowrap;
+      overflow:hidden;
+      text-overflow: ellipsis;
+      max-width: 65%;
+    }
+
+    canvas{ display:block; width:100%; height:auto; }
+
+    pre{
+      margin:0;
+      padding: 12px 12px 14px;
+      font-family: var(--mono);
+      font-size: 12.5px;
+      line-height: 1.45;
+      color: rgba(210,255,235,.9);
+      white-space: pre-wrap;
+      word-break: break-word;
+      max-height: 270px;
+      overflow:auto;
+    }
+
+    .hudGrid{
+      position: absolute;
+      inset: 0;
+      pointer-events:none;
+      background:
+        linear-gradient(to right, var(--grid) 1px, transparent 1px),
+        linear-gradient(to bottom, var(--grid) 1px, transparent 1px);
+      background-size: 42px 42px;
+      mask-image: radial-gradient(600px 340px at 50% 40%, rgba(0,0,0,.92), transparent 70%);
+      opacity: .55;
+    }
+
+    .pill{
+      display:inline-block;
+      padding: 2px 8px;
+      border:1px solid rgba(63,255,180,.22);
+      border-radius: 999px;
+      background: rgba(0,0,0,.20);
+      color: rgba(210,255,235,.86);
+      font-family: var(--mono);
+      font-size: 11px;
+    }
+
+    /* Mini tutorial is a simple banner that hides after ARM/START */
+    .miniTutorial{
+      position: relative;
+      padding: 10px 12px;
+      border-top: 1px solid rgba(63,255,180,.16);
+      background: rgba(0,0,0,.20);
+      font-family: var(--mono);
+      font-size: 12px;
+      color: rgba(210,255,235,.78);
+    }
+    .miniTutorial b{ color: rgba(210,255,235,.94); }
+    .hidden{ display:none !important; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>TOPO‑HUD / LIVE TERRAIN AWARENESS</h1>
+        <p class="sub">
+          Report Logger enabled: every successful API update becomes a logged entry you can download as a professional <span class="pill">.txt</span> report.
+          MINI HILLSHADE tutorial banner auto-hides after <span class="pill">ARM / START</span>.
+        </p>
+      </div>
+      <div class="badge" title="No key required • Worldwide point elevation">
+        <span class="dot"></span> OPEN‑METEO ELEVATION
+      </div>
+    </header>
+
+    <div class="grid">
+      <!-- LEFT -->
+      <section class="card">
+        <div class="hudGrid"></div>
+        <div class="head">
+          <h2>
+            CONTROL PANEL
+            <span class="tag">REPORT LOGGER</span>
+          </h2>
+        </div>
+        <div class="body">
+          <div class="row">
+            <button id="btnStart" class="btn primary">ARM / START</button>
+            <button id="btnStop" class="btn" disabled>DISARM</button>
+          </div>
+
+          <div class="kv">
+            <div class="box">
+              <div class="k">LAT / LON</div>
+              <div class="v"><span id="latlon">—</span></div>
+            </div>
+            <div class="box">
+              <div class="k">GPS ACC</div>
+              <div class="v"><span id="acc">—</span> <small>m</small></div>
+            </div>
+
+            <div class="box">
+              <div class="k">ELEV (CENTER)</div>
+              <div class="v"><span id="elev">—</span> <small>m</small></div>
+            </div>
+            <div class="box">
+              <div class="k">SLOPE</div>
+              <div class="v"><span id="slope">—</span> <small>deg</small></div>
+            </div>
+
+            <div class="box">
+              <div class="k">ASPECT</div>
+              <div class="v"><span id="aspect">—</span> <small>deg</small></div>
+            </div>
+            <div class="box">
+              <div class="k">HILLSHADE</div>
+              <div class="v"><span id="hs">—</span> <small>/255</small></div>
+            </div>
+          </div>
+
+          <div id="status" class="statusline"></div>
+          <div id="err" class="error"></div>
+
+          <div class="hint">
+            Logging: <b><span id="logCount">0</span></b> entries • Session start: <b><span id="sessionStart">—</span></b>
+          </div>
+
+          <div class="row" style="margin-top:10px">
+            <button id="btnDownloadReport" class="btn warn" disabled>DOWNLOAD REPORT (.TXT)</button>
+            <button id="btnClearLog" class="btn" disabled>CLEAR LOG</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- RIGHT -->
+      <section class="card">
+        <div class="hudGrid"></div>
+        <div class="head">
+          <h2>
+            VISUALS + REPORT PREVIEW
+            <span class="tag">HUD</span>
+          </h2>
+        </div>
+        <div class="body" style="display:grid; gap:12px;">
+          <div class="canvasPanel">
+            <div class="canvasHead">
+              <div>MINI HILLSHADE</div>
+              <div id="miniMeta" class="meta">Waiting for GPS…</div>
+            </div>
+            <canvas id="mini" width="600" height="420"></canvas>
+
+            <!-- This is the "little tutorial" that will be removed after ARM/START -->
+            <div id="miniTutorial" class="miniTutorial">
+              <b>Quick read:</b> bright = slopes facing sun, dark = slopes facing away • teal→cyan = low→high • crosshair = you
+            </div>
+          </div>
+
+          <div class="canvasPanel">
+            <div class="canvasHead">
+              <div>ELEVATION PROFILE</div>
+              <div id="profileMeta" class="meta">No samples yet</div>
+            </div>
+            <canvas id="profile" width="600" height="220"></canvas>
+          </div>
+
+          <div class="canvasPanel">
+            <div class="canvasHead">
+              <div>REPORT (LIVE PREVIEW)</div>
+              <div class="meta">most recent entries</div>
+            </div>
+            <pre id="reportPreview">Report is empty. Start tracking to generate entries…</pre>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    // ---------------- CONFIG ----------------
+    const GRID_N = 9;                 // must be odd
+    const GRID_SPACING_M = 60;
+    const MIN_UPDATE_MS = 5000;
+    const HISTORY_MAX = 120;
+
+    const SUN_AZIMUTH_DEG = 315;
+    const SUN_ALTITUDE_DEG = 45;
+
+    // ---------------- UI ----------------
+    const statusEl = document.getElementById("status");
+    const errEl = document.getElementById("err");
+    const btnStart = document.getElementById("btnStart");
+    const btnStop = document.getElementById("btnStop");
+
+    const latlonEl = document.getElementById("latlon");
+    const accEl = document.getElementById("acc");
+    const elevEl = document.getElementById("elev");
+    const slopeEl = document.getElementById("slope");
+    const aspectEl = document.getElementById("aspect");
+    const hsEl = document.getElementById("hs");
+
+    const miniCanvas = document.getElementById("mini");
+    const miniCtx = miniCanvas.getContext("2d");
+    const profileCanvas = document.getElementById("profile");
+    const profileCtx = profileCanvas.getContext("2d");
+    const miniMetaEl = document.getElementById("miniMeta");
+    const profileMetaEl = document.getElementById("profileMeta");
+
+    const miniTutorialEl = document.getElementById("miniTutorial");
+
+    const btnDownloadReport = document.getElementById("btnDownloadReport");
+    const btnClearLog = document.getElementById("btnClearLog");
+    const reportPreviewEl = document.getElementById("reportPreview");
+    const logCountEl = document.getElementById("logCount");
+    const sessionStartEl = document.getElementById("sessionStart");
+
+    function setStatus(msg){
+      if(!msg){ statusEl.style.display="none"; statusEl.textContent=""; return; }
+      statusEl.style.display="block"; statusEl.textContent=msg;
+    }
+    function setError(msg){
+      if(!msg){ errEl.style.display="none"; errEl.textContent=""; return; }
+      errEl.style.display="block"; errEl.textContent=msg;
+    }
+    function fmt(n, digits=5){
+      if (!Number.isFinite(n)) return "—";
+      return n.toFixed(digits);
+    }
+    function pad2(n){ return String(n).padStart(2, "0"); }
+
+    // Hide the mini tutorial once armed (your request)
+    function hideMiniTutorial(){
+      miniTutorialEl.classList.add("hidden");
+    }
+
+    // ---------------- Report Logger ----------------
+    const reportEntries = [];
+    const session = { startedAt: null, id: null };
+
+    function nowUtcIso(){ return new Date().toISOString(); }
+    function nowLocalIso(){
+      const d = new Date();
+      const yyyy = d.getFullYear();
+      const mm = pad2(d.getMonth()+1);
+      const dd = pad2(d.getDate());
+      const hh = pad2(d.getHours());
+      const mi = pad2(d.getMinutes());
+      const ss = pad2(d.getSeconds());
+      const tzMin = -d.getTimezoneOffset();
+      const sign = tzMin >= 0 ? "+" : "-";
+      const tzh = pad2(Math.floor(Math.abs(tzMin)/60));
+      const tzm = pad2(Math.abs(tzMin)%60);
+      return `${yyyy}-${mm}-${dd} ${hh}:${mi}:${ss} (UTC${sign}${tzh}:${tzm})`;
+    }
+
+    function renderEntryText(e){
+      return [
+        `TOPO‑HUD TERRAIN REPORT — ENTRY ${e.seq}`,
+        `Timestamp (UTC):   ${e.utcIso}`,
+        `Timestamp (Local): ${e.localIso}`,
+        ``,
+        `Position`,
+        `  Latitude:   ${e.lat.toFixed(6)}`,
+        `  Longitude:  ${e.lon.toFixed(6)}`,
+        `  GPS Acc:    ~${Math.round(e.acc)} m`,
+        ``,
+        `Sampling`,
+        `  API:        Open‑Meteo Elevation`,
+        `  Grid:       ${e.gridN}×${e.gridN}`,
+        `  Spacing:    ${e.gridSpacingM} m`,
+        `  Points:     ${e.gridN * e.gridN}`,
+        `  Throttle:   >= ${Math.round(e.throttleMs/1000)} s`,
+        ``,
+        `Terrain (Center)`,
+        `  Elevation:  ${e.centerElevM.toFixed(1)} m`,
+        `  Slope:      ${e.slopeDeg.toFixed(1)} deg`,
+        `  Aspect:     ${Math.round(e.aspectDeg)} deg (0=N, 90=E)`,
+        `  Hillshade:  ${Math.round(e.hillshade)} / 255`,
+        ``,
+        `Grid Summary`,
+        `  Elev Min:   ${e.gridMinM.toFixed(1)} m`,
+        `  Elev Max:   ${e.gridMaxM.toFixed(1)} m`,
+        `  Elev Range: ${(e.gridMaxM - e.gridMinM).toFixed(1)} m`,
+        ``,
+        `Hillshade Lighting (for visualization)`,
+        `  Sun Az:     ${e.sunAzDeg} deg`,
+        `  Sun Alt:    ${e.sunAltDeg} deg`,
+        ``,
+        `Notes`,
+        `  - Derived values are estimates based on grid spacing and DEM resolution.`,
+        `  - For aviation/navigation use, rely on certified sources only.`,
+      ].join("\n");
+    }
+
+    function buildFullReportText(){
+      const lines = [];
+      lines.push("TOPO‑HUD TERRAIN REPORT");
+      lines.push(`Session ID: ${session.id || "—"}`);
+      lines.push(`Session start (UTC): ${session.startedAt || "—"}`);
+      lines.push(`Entries: ${reportEntries.length}`);
+      lines.push("");
+      lines.push("DISCLAIMER: For informational/situational awareness only. Not for navigation.");
+      lines.push("");
+      lines.push("=".repeat(72));
+      lines.push("");
+
+      for (let i=0; i<reportEntries.length; i++){
+        lines.push(renderEntryText(reportEntries[i]));
+        if (i !== reportEntries.length - 1){
+          lines.push("");
+          lines.push("=".repeat(72));
+          lines.push("");
+        }
+      }
+      lines.push("");
+      lines.push("END OF REPORT");
+      return lines.join("\n");
+    }
+
+    function updateReportUI(){
+      logCountEl.textContent = String(reportEntries.length);
+      const has = reportEntries.length > 0;
+      btnDownloadReport.disabled = !has;
+      btnClearLog.disabled = !has;
+
+      const N = 6;
+      const slice = reportEntries.slice(-N);
+      if (slice.length === 0){
+        reportPreviewEl.textContent = "Report is empty. Start tracking to generate entries…";
+        return;
+      }
+      reportPreviewEl.textContent = slice.map(renderEntryText).join("\n\n" + "-".repeat(72) + "\n\n");
+    }
+
+    function downloadText(filename, text){
+      const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(a.href);
+    }
+
+    btnDownloadReport.addEventListener("click", () => {
+      const text = buildFullReportText();
+      const base = `topo_hud_report_${(session.startedAt || nowUtcIso()).replace(/[:.]/g,"-")}`;
+      downloadText(`${base}.txt`, text);
+    });
+
+    btnClearLog.addEventListener("click", () => {
+      reportEntries.splice(0, reportEntries.length);
+      updateReportUI();
+    });
+
+    // ---------------- Geo math ----------------
+    const EARTH_RADIUS_M = 6378137;
+    function metersToDegreesLat(m){ return (m / EARTH_RADIUS_M) * (180 / Math.PI); }
+    function metersToDegreesLon(m, latDeg){
+      const latRad = latDeg * Math.PI / 180;
+      return (m / (EARTH_RADIUS_M * Math.cos(latRad))) * (180 / Math.PI);
+    }
+    function buildGrid(lat, lon, n, spacingM){
+      const k = Math.floor(n/2);
+      const dLat = metersToDegreesLat(spacingM);
+      const dLon = metersToDegreesLon(spacingM, lat);
+      const pts = [];
+      for(let y=k; y>=-k; y--){
+        for(let x=-k; x<=k; x++){
+          pts.push({ lat: lat + y*dLat, lon: lon + x*dLon });
+        }
+      }
+      return pts;
+    }
+
+    // ---------------- Elevation API ----------------
+    async function fetchElevations(points){
+      const lats = points.map(p => p.lat).join(",");
+      const lons = points.map(p => p.lon).join(",");
+      const url = new URL("https://api.open-meteo.com/v1/elevation");
+      url.searchParams.set("latitude", lats);
+      url.searchParams.set("longitude", lons);
+
+      const res = await fetch(url.toString(), { headers: { "Accept":"application/json" }});
+      if(!res.ok){
+        const t = await res.text().catch(()=> "");
+        throw new Error(`Elevation API error: HTTP ${res.status} ${res.statusText}${t ? " — " + t : ""}`);
+      }
+      const data = await res.json();
+      if(!data || !Array.isArray(data.elevation) || data.elevation.length !== points.length){
+        throw new Error("Unexpected elevation response shape.");
+      }
+      return data.elevation.map(Number);
+    }
+
+    // ---------------- Terrain derivatives ----------------
+    function get3x3AroundCenter(z, n){
+      const c = Math.floor(n/2);
+      const out = [];
+      for(let dy=-1; dy<=1; dy++){
+        for(let dx=-1; dx<=1; dx++){
+          out.push(z[(c+dy)*n + (c+dx)]);
+        }
+      }
+      return out;
+    }
+
+    function computeSlopeAspectHillshade(z3x3, cellsizeM){
+      const z1=z3x3[0], z2=z3x3[1], z3=z3x3[2],
+            z4=z3x3[3], z5=z3x3[4], z6=z3x3[5],
+            z7=z3x3[6], z8=z3x3[7], z9=z3x3[8];
+
+      const dzdx = ((z3 + 2*z6 + z9) - (z1 + 2*z4 + z7)) / (8 * cellsizeM);
+      const dzdy = ((z7 + 2*z8 + z9) - (z1 + 2*z2 + z3)) / (8 * cellsizeM);
+
+      const slopeRad = Math.atan(Math.sqrt(dzdx*dzdx + dzdy*dzdy));
+      const slopeDeg = slopeRad * 180 / Math.PI;
+
+      let aspectRad = Math.atan2(dzdy, -dzdx);
+      let aspectDeg = aspectRad * 180 / Math.PI;
+      if (aspectDeg < 0) aspectDeg += 360;
+
+      const az = SUN_AZIMUTH_DEG * Math.PI / 180;
+      const alt = SUN_ALTITUDE_DEG * Math.PI / 180;
+      const zenith = (Math.PI/2) - alt;
+      const asp = aspectDeg * Math.PI / 180;
+
+      let hs = 255 * (Math.cos(zenith)*Math.cos(slopeRad) + Math.sin(zenith)*Math.sin(slopeRad)*Math.cos(az - asp));
+      hs = Math.max(0, Math.min(255, hs));
+
+      return { slopeDeg, aspectDeg, hillshade: hs, centerElevation: z5 };
+    }
+
+    // ---------------- Visual: mini map ----------------
+    function clamp(v, a, b){ return Math.max(a, Math.min(b, v)); }
+    function colorRampElev(e, emin, emax){
+      const t = (emax === emin) ? 0.5 : (e - emin) / (emax - emin);
+      const tt = clamp(t, 0, 1);
+      const c0 = [0,35,35], c1 = [0,160,120], c2 = [120,220,255];
+      let a,b,u;
+      if(tt < 0.55){ a=c0; b=c1; u=tt/0.55; } else { a=c1; b=c2; u=(tt-0.55)/0.45; }
+      return [
+        Math.round(a[0] + (b[0]-a[0]) * u),
+        Math.round(a[1] + (b[1]-a[1]) * u),
+        Math.round(a[2] + (b[2]-a[2]) * u),
+      ];
+    }
+    function computeHillshadeGrid(z, n, cellsizeM){
+      const hs = new Array(n*n).fill(0);
+      const az = SUN_AZIMUTH_DEG * Math.PI / 180;
+      const alt = SUN_ALTITUDE_DEG * Math.PI / 180;
+      const zenith = (Math.PI/2) - alt;
+
+      function hillshadeAt(r,c){
+        const idx = (rr,cc) => z[rr*n + cc];
+        const z1=idx(r-1,c-1), z2=idx(r-1,c), z3=idx(r-1,c+1);
+        const z4=idx(r  ,c-1), z5=idx(r  ,c), z6=idx(r  ,c+1);
+        const z7=idx(r+1,c-1), z8=idx(r+1,c), z9=idx(r+1,c+1);
+
+        const dzdx = ((z3 + 2*z6 + z9) - (z1 + 2*z4 + z7)) / (8 * cellsizeM);
+        const dzdy = ((z7 + 2*z8 + z9) - (z1 + 2*z2 + z3)) / (8 * cellsizeM);
+
+        const slope = Math.atan(Math.sqrt(dzdx*dzdx + dzdy*dzdy));
+        let aspect = Math.atan2(dzdy, -dzdx);
+        if (aspect < 0) aspect += Math.PI*2;
+
+        let h = 255 * (Math.cos(zenith)*Math.cos(slope) + Math.sin(zenith)*Math.sin(slope)*Math.cos(az - aspect));
+        return clamp(h, 0, 255);
+      }
+
+      for(let r=1; r<n-1; r++){
+        for(let c=1; c<n-1; c++){
+          hs[r*n + c] = hillshadeAt(r,c);
+        }
+      }
+      // fill edges
+      for(let c=0; c<n; c++){
+        hs[c] = hs[n + c];
+        hs[(n-1)*n + c] = hs[(n-2)*n + c];
+      }
+      for(let r=0; r<n; r++){
+        hs[r*n] = hs[r*n + 1];
+        hs[r*n + (n-1)] = hs[r*n + (n-2)];
+      }
+      return hs;
+    }
+    function roundRect(ctx, x, y, w, h, r){
+      const rr = Math.min(r, w/2, h/2);
+      ctx.beginPath();
+      ctx.moveTo(x+rr, y);
+      ctx.arcTo(x+w, y, x+w, y+h, rr);
+      ctx.arcTo(x+w, y+h, x, y+h, rr);
+      ctx.arcTo(x, y+h, x, y, rr);
+      ctx.arcTo(x, y, x+w, y, rr);
+      ctx.closePath();
+    }
+    function drawMiniMap(z, n){
+      const w = miniCanvas.width, h = miniCanvas.height;
+      miniCtx.clearRect(0,0,w,h);
+      miniCtx.fillStyle = "rgba(0,0,0,.35)";
+      miniCtx.fillRect(0,0,w,h);
+
+      let emin=Infinity, emax=-Infinity;
+      for(const v of z){ if(Number.isFinite(v)){ emin=Math.min(emin,v); emax=Math.max(emax,v); } }
+      if(!Number.isFinite(emin)){ emin=0; emax=1; }
+
+      const hs = computeHillshadeGrid(z, n, GRID_SPACING_M);
+      const img = miniCtx.createImageData(n, n);
+      for(let i=0; i<n*n; i++){
+        const base = colorRampElev(z[i], emin, emax);
+        const shade = hs[i] / 255;
+        const k = 0.55 + 0.65*shade;
+        img.data[i*4+0] = clamp(Math.round(base[0]*k), 0, 255);
+        img.data[i*4+1] = clamp(Math.round(base[1]*k), 0, 255);
+        img.data[i*4+2] = clamp(Math.round(base[2]*k), 0, 255);
+        img.data[i*4+3] = 255;
+      }
+
+      const tmp = document.createElement("canvas");
+      tmp.width = n; tmp.height = n;
+      tmp.getContext("2d").putImageData(img, 0, 0);
+
+      miniCtx.imageSmoothingEnabled = false;
+      const pad = 18;
+      const mapW = w - pad*2, mapH = h - pad*2;
+
+      miniCtx.save();
+      miniCtx.translate(pad, pad);
+      roundRect(miniCtx, 0, 0, mapW, mapH, 18);
+      miniCtx.clip();
+      miniCtx.drawImage(tmp, 0, 0, mapW, mapH);
+
+      // scanlines
+      miniCtx.globalAlpha = 0.18;
+      miniCtx.fillStyle = "rgba(0,0,0,1)";
+      for(let y=0; y<mapH; y+=3) miniCtx.fillRect(0, y, mapW, 1);
+      miniCtx.globalAlpha = 1;
+
+      // grid
+      miniCtx.strokeStyle = "rgba(63,255,180,.18)";
+      miniCtx.lineWidth = 1;
+      const stepX = mapW/(n-1), stepY = mapH/(n-1);
+      for(let i=0; i<n; i++){
+        const x = i*stepX, y = i*stepY;
+        miniCtx.beginPath(); miniCtx.moveTo(x,0); miniCtx.lineTo(x,mapH); miniCtx.stroke();
+        miniCtx.beginPath(); miniCtx.moveTo(0,y); miniCtx.lineTo(mapW,y); miniCtx.stroke();
+      }
+
+      // rings + ownship
+      miniCtx.strokeStyle = "rgba(104,214,255,.18)";
+      miniCtx.lineWidth = 1.2;
+      const cx = mapW/2, cy = mapH/2, R = Math.min(mapW,mapH)*0.46;
+      for(const f of [0.25,0.5,0.75,1]){
+        miniCtx.beginPath(); miniCtx.arc(cx,cy,R*f,0,Math.PI*2); miniCtx.stroke();
+      }
+
+      miniCtx.strokeStyle = "rgba(255,255,255,.9)";
+      miniCtx.lineWidth = 2;
+      miniCtx.beginPath();
+      miniCtx.moveTo(cx-10,cy); miniCtx.lineTo(cx+10,cy);
+      miniCtx.moveTo(cx,cy-10); miniCtx.lineTo(cx,cy+10);
+      miniCtx.stroke();
+      miniCtx.fillStyle = "rgba(63,255,180,.9)";
+      miniCtx.beginPath(); miniCtx.arc(cx,cy,3.2,0,Math.PI*2); miniCtx.fill();
+
+      miniCtx.restore();
+
+      miniCtx.strokeStyle = "rgba(63,255,180,.30)";
+      miniCtx.lineWidth = 2;
+      roundRect(miniCtx, pad, pad, mapW, mapH, 18);
+      miniCtx.stroke();
+    }
+
+    // ---------------- Visual: elevation profile ----------------
+    const history = [];
+    function pushHistory(sample){
+      history.push(sample);
+      while(history.length > HISTORY_MAX) history.shift();
+    }
+    function drawProfile(){
+      const w = profileCanvas.width, h = profileCanvas.height;
+      profileCtx.clearRect(0,0,w,h);
+      profileCtx.fillStyle = "rgba(0,0,0,.35)";
+      profileCtx.fillRect(0,0,w,h);
+      if(history.length < 2) return;
+
+      let minE=Infinity, maxE=-Infinity;
+      for(const s of history){ minE=Math.min(minE,s.elev); maxE=Math.max(maxE,s.elev); }
+      if(maxE===minE) maxE=minE+1;
+
+      const padL=46, padR=14, padT=14, padB=24;
+      const plotW=w-padL-padR, plotH=h-padT-padB;
+
+      const xAt = (i) => padL + (plotW * i / (history.length - 1));
+      const yAt = (e) => padT + (1 - (e - minE)/(maxE-minE)) * plotH;
+
+      profileCtx.beginPath();
+      profileCtx.moveTo(xAt(0), yAt(history[0].elev));
+      for(let i=1;i<history.length;i++) profileCtx.lineTo(xAt(i), yAt(history[i].elev));
+      profileCtx.strokeStyle="rgba(210,255,235,.92)";
+      profileCtx.lineWidth=2;
+      profileCtx.stroke();
+    }
+
+    // ---------------- Tracking ----------------
+    let watchId = null;
+    let lastUpdateAt = 0;
+
+    async function handlePosition(pos){
+      const now = Date.now();
+      if (now - lastUpdateAt < MIN_UPDATE_MS) return;
+      lastUpdateAt = now;
+
+      setError("");
+      const lat = pos.coords.latitude;
+      const lon = pos.coords.longitude;
+      const acc = pos.coords.accuracy;
+
+      latlonEl.textContent = `${fmt(lat, 5)}, ${fmt(lon, 5)}`;
+      accEl.textContent = Number.isFinite(acc) ? String(Math.round(acc)) : "—";
+      setStatus("SAMPLING TERRAIN…");
+
+      try{
+        const grid = buildGrid(lat, lon, GRID_N, GRID_SPACING_M);
+        const elev = await fetchElevations(grid);
+
+        let gridMin = Infinity, gridMax = -Infinity;
+        for (const v of elev){
+          if (!Number.isFinite(v)) continue;
+          gridMin = Math.min(gridMin, v);
+          gridMax = Math.max(gridMax, v);
+        }
+        if (!Number.isFinite(gridMin)){ gridMin = 0; gridMax = 0; }
+
+        const z3 = get3x3AroundCenter(elev, GRID_N);
+        const derived = computeSlopeAspectHillshade(z3, GRID_SPACING_M);
+
+        elevEl.textContent = fmt(derived.centerElevation, 1);
+        slopeEl.textContent = fmt(derived.slopeDeg, 1);
+        aspectEl.textContent = fmt(derived.aspectDeg, 0);
+        hsEl.textContent = fmt(derived.hillshade, 0);
+
+        drawMiniMap(elev, GRID_N);
+        miniMetaEl.textContent = `center ${derived.centerElevation.toFixed(1)} m • slope ${derived.slopeDeg.toFixed(1)}°`;
+
+        pushHistory({ t: now, elev: derived.centerElevation });
+        profileMetaEl.textContent = `${history.length} samples`;
+        drawProfile();
+
+        // report entry
+        reportEntries.push({
+          seq: reportEntries.length + 1,
+          utcIso: nowUtcIso(),
+          localIso: nowLocalIso(),
+          lat, lon, acc,
+          gridN: GRID_N,
+          gridSpacingM: GRID_SPACING_M,
+          throttleMs: MIN_UPDATE_MS,
+          centerElevM: derived.centerElevation,
+          slopeDeg: derived.slopeDeg,
+          aspectDeg: derived.aspectDeg,
+          hillshade: derived.hillshade,
+          gridMinM: gridMin,
+          gridMaxM: gridMax,
+          sunAzDeg: SUN_AZIMUTH_DEG,
+          sunAltDeg: SUN_ALTITUDE_DEG
+        });
+        updateReportUI();
+
+        setStatus("LIVE • LOGGED UPDATE • WAITING…");
+      } catch (e){
+        setStatus("");
+        setError(e?.message || String(e));
+      }
+    }
+
+    function handleGeoError(err){
+      setStatus("");
+      setError(err?.message || "Geolocation error.");
+      btnStart.disabled = false;
+      btnStop.disabled = true;
+    }
+
+    function start(){
+      setError("");
+      if(!("geolocation" in navigator)){
+        setError("This browser does not support geolocation.");
+        return;
+      }
+      if(watchId != null) return;
+
+      // Hide the mini tutorial immediately when user arms/starts (requested behavior)
+      hideMiniTutorial();
+
+      if (!session.startedAt){
+        session.startedAt = nowUtcIso();
+        session.id = `TOPOHUD-${session.startedAt.replace(/[-:.TZ]/g, "")}`;
+        sessionStartEl.textContent = session.startedAt;
+      }
+
+      setStatus("WAITING FOR GPS…");
+      btnStart.disabled = true;
+      btnStop.disabled = false;
+
+      watchId = navigator.geolocation.watchPosition(handlePosition, handleGeoError, {
+        enableHighAccuracy: true,
+        maximumAge: 1500,
+        timeout: 15000
+      });
+    }
+
+    function stop(){
+      if(watchId != null){
+        navigator.geolocation.clearWatch(watchId);
+        watchId = null;
+      }
+      setStatus("");
+      setError("");
+      btnStart.disabled = false;
+      btnStop.disabled = true;
+      miniMetaEl.textContent = "Stopped";
+      profileMetaEl.textContent = "Stopped";
+    }
+
+    btnStart.addEventListener("click", start);
+    btnStop.addEventListener("click", stop);
+
+    // init
+    (function init(){
+      miniCtx.fillStyle = "rgba(0,0,0,.35)";
+      miniCtx.fillRect(0,0,miniCanvas.width, miniCanvas.height);
+      miniCtx.fillStyle = "rgba(210,255,235,.65)";
+      miniCtx.font = `14px ${getComputedStyle(document.documentElement).getPropertyValue("--mono")}`;
+      miniCtx.fillText("ARM / START to render terrain", 18, 28);
+      updateReportUI();
+    })();
+  </script>
+</body>
+</html>
